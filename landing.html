@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KartaPro — карточки товаров для Uzum на узбекском и русском за 30 секунд</title>
+<meta name="description" content="Пришлите фото товара в Telegram и получите название, описание и характеристики на узбекском и русском, проверенные по правилам модерации Uzum Market.">
+<style>
+:root{--bg:#f7f5ff;--ink:#17132b;--mut:#5d5874;--acc:#6b3df5;--card:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
+.wrap{max-width:980px;margin:0 auto;padding:0 20px}
+h1,h2,h3{line-height:1.12;margin:0;text-wrap:balance}
+section{padding:56px 0}
+.hero{padding:72px 0 56px}
+.kick{color:var(--acc);font-weight:700;margin:0 0 12px}
+.hero h1{font-size:clamp(2.1rem,8vw,3.5rem);letter-spacing:-.02em;max-width:15em}
+.lead{color:var(--mut);font-size:1.15rem;max-width:36em;margin:18px 0 28px}
+.btn{display:inline-flex;align-items:center;min-height:52px;padding:0 26px;border-radius:999px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
+.btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.note{color:var(--mut);font-size:.95rem;margin-top:12px}
+h2{font-size:clamp(1.6rem,5vw,2.2rem);margin-bottom:24px}
+.grid{display:grid;gap:14px}
+.card{background:var(--card);border-radius:18px;padding:22px}
+.card h3{font-size:1.1rem;margin-bottom:6px}
+.card p{margin:0;color:var(--mut)}
+.pair{display:grid;gap:12px}
+.lang{font-size:.8rem;font-weight:700;color:var(--acc);letter-spacing:.06em}
+.card .price{font-size:2.2rem;font-weight:700;color:var(--ink)}
+ul.ok{margin:0;padding-left:20px;color:var(--mut)}
+footer{padding:32px 0;color:var(--mut);font-size:.9rem;text-align:center}
+@media (min-width:720px){.grid{grid-template-columns:repeat(3,1fr)}.pair{grid-template-columns:1fr 1fr}section{padding:80px 0}}
+</style>
+</head>
+<body>
+<main>
+<section class="hero"><div class="wrap">
+  <p class="kick">Uzum sotuvchilari uchun · Для продавцов Uzum</p>
+  <h1>Карточка товара на узбекском и русском — за 30 секунд</h1>
+  <p class="lead">Uzum требует название, описание и характеристики на двух языках. Пришлите фото товара в Telegram: KartaPro напишет всё сразу на обоих языках и проверит по правилам модерации, чтобы карточку не заблокировали.</p>
+  <a class="btn" href="https://t.me/kartapro_uz_bot" target="_blank" rel="noopener">Попробовать бесплатно в Telegram</a>
+  <p class="note">5 карточек бесплатно, без регистрации.</p>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Одно фото — готовая карточка</h2>
+  <div class="pair">
+    <div class="card"><p class="lang">RU</p><h3>Термокружка Stanley Classic из нержавеющей стали, 470 мл, 3 цвета</h3><p>Держит напиток горячим до 7 часов. Герметичная крышка, подходит для автомобильного подстаканника.</p></div>
+    <div class="card"><p class="lang">UZ</p><h3>Stanley Classic termokruzhka zanglamaydigan po‘latdan, 470 ml, 3 rang</h3><p>Ichimlikni 7 soatgacha issiq saqlaydi. Germetik qopqoq, avtomobil stakan ushlagichiga mos keladi.</p></div>
+  </div>
+  <p class="note">Пример для иллюстрации. Бот пишет только то, что видно на фото или указано в подписи, и спрашивает, если не хватает фактов.</p>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Что вы получаете</h2>
+  <div class="grid">
+    <div class="card"><h3>Всё на двух языках</h3><p>Название, краткое описание, описание и характеристики: узбекский латиницей и русский кириллицей.</p></div>
+    <div class="card"><h3>Проверка модерации</h3><p>Нет стоп-слов («скидка», «хит», «chegirma»), лишних символов, эмодзи и контактов — тех нарушений, за которые блокируют карточки.</p></div>
+    <div class="card"><h3>Подсказка категории</h3><p>Бот подсказывает самую узкую подходящую категорию каталога, чтобы товар не сняли с продажи.</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Цена</h2>
+  <div class="card" style="max-width:460px">
+    <p class="price">149 000 сум <span style="font-size:1rem;font-weight:400;color:var(--mut)">в месяц</span></p>
+    <ul class="ok"><li>Без лимита карточек</li><li>5 карточек бесплатно, чтобы попробовать</li><li>Отмена в любой момент</li></ul>
+  </div>
+</div></section>
+</main>
+<footer>KartaPro · Ташкент · <a href="https://t.me/kartapro_uz_bot" target="_blank" rel="noopener">@kartapro_uz_bot</a> · Не связан с Uzum Market</footer>
+</body>
+</html>

@@ -1,0 +1,242 @@
+"""KartaPro — карточка товара для Uzum Market на узбекском и русском за 30 секунд.
+
+Продавец присылает фото товара (с подписью или без) или текст о товаре.
+Бот возвращает название, краткое описание, описание и характеристики на двух языках
+и проверяет их по правилам модерации Uzum (rules.py). Если есть нарушения — одна попытка исправить.
+
+Запуск: python app.py      (TELEGRAM_TOKEN, ANTHROPIC_API_KEY, OWNER_CONTACT в .env)
+Тест:   python app.py --selftest
+"""
+import base64, datetime, json, os, sys, time, urllib.request, urllib.error
+import anthropic
+import rules
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_env = os.path.join(HERE, ".env")
+if os.path.exists(_env):
+    for line in open(_env, encoding="utf-8"):
+        k, _, v = line.strip().partition("=")
+        if k and v and not k.startswith("#"):
+            os.environ.setdefault(k, v)
+
+MODEL = os.environ.get("MODEL", "claude-opus-5-5")
+DATA = os.environ.get("DATA_DIR", os.path.join(HERE, "data"))
+FREE_CARDS = int(os.environ.get("FREE_CARDS", "5"))
+PRICE = os.environ.get("PRICE", "149 000 сум в месяц")
+MAX_PHOTO = 5 * 1024 * 1024  # Uzum принимает фото до 5 МБ; больше нам и не нужно
+
+S = {"type": "string"}
+CARD_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["name_ru", "name_uz", "short_ru", "short_uz", "description_ru", "description_uz", "characteristics", "category_hint", "questions"],
+    "properties": {
+        "name_ru": S, "name_uz": S, "short_ru": S, "short_uz": S, "description_ru": S, "description_uz": S,
+        "characteristics": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["name_ru", "value_ru", "name_uz", "value_uz"],
+            "properties": {"name_ru": S, "value_ru": S, "name_uz": S, "value_uz": S}}},
+        "category_hint": S, "questions": S,
+    },
+}
+
+SYSTEM = """Ты эксперт по карточкам товаров Uzum Market. По фото и/или словам продавца составь карточку.
+
+Требования Uzum (обязательны):
+- Каждое текстовое поле на двух языках: узбекский — латиницей (o‘, g‘, sh, ch), русский — кириллицей. Грамотно, без ошибок.
+- Название: по схеме «Тип товара + бренд + модель + ключевая характеристика», минимум 3 слова, с большой буквы, без сокращений, без эмодзи, из символов только , . : ; - – ( ) / “” % x *. Не перечисляй однотипные ключевые слова. Если вариантов несколько (цвета, размеры) — укажи их количество, например «4 цвета».
+- Запрещено во всех полях: акция, бесплатно, заказать, купить, кэшбек, новинка, new, оригинал, распродажа, sale, скидка, тренд, топ, хит; сравнения цены и товара (дешево, выгодная цена, лучший, номер 1, только у нас, лидер продаж); узбекские аналоги (chegirma, bepul, sotib oling, eng yaxshi, arzon, xit, top); отзывы, рейтинг, число заказов; контакты, ссылки, другие сервисы; медицинские обещания («лечит»); CapsLock кроме брендов; «!!!».
+- short_*: 1–2 предложения.
+- description_*: для чего товар и как пользоваться, преимущества, вся информация для решения о покупке. Структурируй короткими абзацами. 600–1200 знаков.
+- characteristics: 4–10 пунктов (материал, размер, цвет, объём, комплектация, страна и т. п.).
+
+Главное правило: пиши только то, что видно на фото или сказал продавец. Не выдумывай бренд, состав, размеры, страну, гарантию. Если важного факта нет — не пиши его, а добавь вопрос в questions (по-русски, коротко, через «; »). Если всё есть — questions пустая строка.
+category_hint: самая узкая подходящая категория каталога Uzum по-русски, например «Электроника → Аксессуары → Чехлы»."""
+
+# ---------- хранение ----------
+def load(name, default):
+    try:
+        return json.load(open(os.path.join(DATA, name), encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+
+def save(name, obj):
+    os.makedirs(DATA, exist_ok=True)
+    p = os.path.join(DATA, name)
+    json.dump(obj, open(p + ".tmp", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    os.replace(p + ".tmp", p)
+
+# ---------- Telegram ----------
+def tg(method, **params):
+    req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{method}",
+                                 data=json.dumps(params).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["result"]
+
+def download_photo(file_id):
+    f = tg("getFile", file_id=file_id)
+    if f.get("file_size", 0) > MAX_PHOTO:
+        return None
+    url = f"https://api.telegram.org/file/bot{os.environ['TELEGRAM_TOKEN']}/{f['file_path']}"
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read(MAX_PHOTO + 1)
+
+def send(chat, text):
+    for i in range(0, len(text), 4000):  # лимит Telegram 4096 символов
+        try:
+            tg("sendMessage", chat_id=chat, text=text[i:i + 4000], disable_web_page_preview=True)
+        except urllib.error.URLError as e:
+            print("send error:", e, file=sys.stderr)
+
+# ---------- Claude ----------
+def ask(client, messages):
+    try:
+        r = client.beta.messages.create(
+            model=MODEL, max_tokens=8000, system=SYSTEM, messages=messages,
+            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            output_config={"format": {"type": "json_schema", "schema": CARD_SCHEMA}},
+        )
+    except (anthropic.APIStatusError, anthropic.APIConnectionError) as e:
+        print("Claude error:", e, file=sys.stderr)
+        return None
+    if r.stop_reason in ("refusal", "max_tokens"):
+        return None
+    text = next((b.text for b in r.content if b.type == "text"), None)
+    try:
+        return json.loads(text) if text else None
+    except json.JSONDecodeError:
+        return None
+
+def make_card(client, photo, caption):
+    content = []
+    if photo:
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                    "data": base64.b64encode(photo).decode()}})
+    content.append({"type": "text", "text": caption or "Составь карточку по фото."})
+    msgs = [{"role": "user", "content": content}]
+    card = ask(client, msgs)
+    if not card:
+        return None, []
+    errs = rules.check(card)
+    if errs:  # одна попытка исправить по списку нарушений
+        msgs += [{"role": "assistant", "content": json.dumps(card, ensure_ascii=False)},
+                 {"role": "user", "content": "Модерация Uzum отклонит карточку: " + "; ".join(errs) + ". Исправь эти нарушения, остальное не меняй."}]
+        fixed = ask(client, msgs)
+        if fixed:
+            card, errs = fixed, rules.check(fixed)
+    return card, errs
+
+def render(card, errs):
+    chars = lambda lang: "\n".join(f"• {c['name_' + lang]}: {c['value_' + lang]}" for c in card["characteristics"])
+    out = [
+        f"Категория: {card['category_hint']}",
+        f"НАЗВАНИЕ (ru)\n{card['name_ru']}\n\nNOMI (uz)\n{card['name_uz']}",
+        f"КРАТКОЕ ОПИСАНИЕ (ru)\n{card['short_ru']}\n\nQISQA TAVSIF (uz)\n{card['short_uz']}",
+        f"ОПИСАНИЕ (ru)\n{card['description_ru']}",
+        f"TAVSIF (uz)\n{card['description_uz']}",
+        f"ХАРАКТЕРИСТИКИ (ru)\n{chars('ru')}\n\nXUSUSIYATLAR (uz)\n{chars('uz')}",
+    ]
+    check = ("✅ Проверено по правилам модерации Uzum: нарушений нет." if not errs
+             else "⚠️ Проверьте перед публикацией:\n" + "\n".join("• " + e for e in errs))
+    if card["questions"].strip():
+        check += "\n\nЧтобы карточка была полнее, уточните: " + card["questions"].strip() + "\nПришлите фото ещё раз с ответами в подписи."
+    out.append(check)
+    return out
+
+# ---------- бот ----------
+HELLO = ("Assalomu alaykum! Я делаю карточку товара для Uzum Market на узбекском и русском за 30 секунд "
+         "и проверяю её по правилам модерации.\n\nПришлите фото товара. В подписи можно добавить бренд, размер, "
+         "состав — так карточка будет точнее.\n\nБесплатно: {free} карточек. KartaPro не связан с Uzum Market.")
+
+class Bot:
+    def __init__(self, client):
+        self.client = client
+        self.users = load("users.json", {})  # chat -> {"cards": n, "paid_until": "YYYY-MM-DD"}
+
+    def allowed(self, u):
+        return u.get("paid_until", "") >= datetime.date.today().isoformat() or u.get("cards", 0) < FREE_CARDS
+
+    def handle(self, chat, text, photo_id):
+        u = self.users.setdefault(str(chat), {"cards": 0})
+        if text and text.startswith("/start"):
+            return [HELLO.format(free=FREE_CARDS)]
+        if text and text.startswith(("/pay", "/tarif")):
+            return [f"Подписка: {PRICE}, без лимита карточек. Для оплаты напишите: {os.environ.get('OWNER_CONTACT', 'администратору бота')}"]
+        if not photo_id and len((text or "").strip()) < 15:
+            return ["Пришлите фото товара или опишите товар подробнее: что это, бренд, размер, материал."]
+        if not self.allowed(u):
+            return [f"Бесплатные карточки закончились. Подписка: {PRICE}, без лимита. /pay — как оплатить."]
+        photo = None
+        if photo_id:
+            try:
+                photo = download_photo(photo_id)
+            except urllib.error.URLError:
+                photo = None
+            if not photo or len(photo) > MAX_PHOTO:
+                return ["Не получилось загрузить фото. Пришлите его ещё раз, до 5 МБ."]
+        send(chat, "Составляю карточку, это займёт до минуты…")
+        card, errs = make_card(self.client, photo, (text or "").strip()[:2000])
+        if not card:
+            return ["Не получилось составить карточку. Попробуйте ещё раз или пришлите другое фото."]
+        u["cards"] = u.get("cards", 0) + 1
+        save("users.json", self.users)
+        msgs = render(card, errs)
+        left = FREE_CARDS - u["cards"]
+        if u.get("paid_until", "") < datetime.date.today().isoformat() and left >= 0:
+            msgs.append(f"Осталось бесплатных карточек: {left}.")
+        return msgs
+
+    def run(self):
+        offset = 0
+        print(f"KartaPro запущен, модель {MODEL}")
+        while True:
+            try:
+                updates = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message"])
+            except (urllib.error.URLError, TimeoutError) as e:
+                print("Telegram error:", e, file=sys.stderr); time.sleep(5); continue
+            for upd in updates:
+                offset = upd["update_id"] + 1
+                m = upd.get("message") or {}
+                if m.get("chat", {}).get("type") != "private":
+                    continue
+                photo_id = m["photo"][-1]["file_id"] if m.get("photo") else None  # последний — самый крупный
+                for msg in self.handle(m["chat"]["id"], m.get("text") or m.get("caption"), photo_id):
+                    send(m["chat"]["id"], msg)
+
+# ---------- самопроверка без сети ----------
+def selftest():
+    import tempfile
+    global DATA, download_photo, send
+    DATA = tempfile.mkdtemp()
+    sent = []
+    send = lambda c, t: sent.append(t)
+    download_photo = lambda fid: b"\xff\xd8fakejpeg"
+    good = {"name_ru": "Футболка мужская хлопковая, белая", "name_uz": "Erkaklar futbolkasi paxtali, oq",
+            "short_ru": "Футболка из хлопка на каждый день.", "short_uz": "Har kuni uchun paxta futbolka.",
+            "description_ru": "Мягкий хлопок.", "description_uz": "Yumshoq paxta.",
+            "characteristics": [{"name_ru": "Цвет", "value_ru": "белый", "name_uz": "Rangi", "value_uz": "oq"}],
+            "category_hint": "Одежда → Мужчинам → Футболки", "questions": "Какой состав ткани?"}
+    bad = dict(good, name_ru="Футболка хит")
+    replies = [bad, good]
+    calls = []
+    globals()["ask"] = lambda client, msgs: (calls.append(msgs), replies.pop(0))[1]
+    b = Bot(None)
+    assert "Uzum" in b.handle(1, "/start", None)[0]
+    assert "фото" in b.handle(1, "привет", None)[0]
+    out = b.handle(1, "белая, L", "file1")
+    assert len(calls) == 2 and "стоп-слова" in calls[1][-1]["content"], calls  # вторая попытка получила нарушения
+    assert any("нарушений нет" in o for o in out) and any("Футболка мужская" in o for o in out), out
+    assert any("Какой состав" in o for o in out) and out[-1] == "Осталось бесплатных карточек: 4."
+    assert calls[0][0]["content"][0]["type"] == "image"
+    b.users["1"]["cards"] = FREE_CARDS
+    assert "закончились" in b.handle(1, "ещё одну", "file2")[0]
+    b.users["1"]["paid_until"] = "2999-01-01"
+    replies.append(good)
+    assert any("Футболка" in o for o in b.handle(1, "", "file3"))
+    assert Bot(None).users["1"]["cards"] == FREE_CARDS + 1  # счётчик пережил перезапуск
+    print("selftest ok")
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+    else:
+        Bot(anthropic.Anthropic()).run()
