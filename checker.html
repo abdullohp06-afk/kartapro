@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка карточки Uzum по правилам модерации — бесплатно · KartaPro</title>
+<meta name="description" content="Вставьте название и описание товара — и сразу увидите стоп-слова, лишние символы и другие нарушения правил модерации Uzum Market. Бесплатно, без регистрации.">
+<style>
+:root{--bg:#f7f5ff;--ink:#17132b;--mut:#5d5874;--acc:#6b3df5;--card:#fff;--bad:#c2261d;--ok:#1d7a46;--line:#dcd7ef}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
+.wrap{max-width:1040px;margin:0 auto;padding:0 18px}
+header{padding:40px 0 18px}
+h1{font-size:clamp(1.7rem,6vw,2.6rem);line-height:1.12;margin:0 0 10px;letter-spacing:-.015em;text-wrap:balance}
+.lead{color:var(--mut);margin:0;max-width:40em}
+.layout{display:grid;gap:18px;padding:18px 0 40px}
+form,.result{background:var(--card);border-radius:18px;padding:18px}
+fieldset{border:0;padding:0;margin:0 0 14px}
+legend{font-weight:700;margin-bottom:8px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+input,textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+textarea{min-height:96px;resize:vertical}
+input:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
+.result{align-self:start}
+@media (min-width:860px){.layout{grid-template-columns:1.2fr 1fr}.result{position:sticky;top:16px}}
+.status{font-weight:700;font-size:1.1rem;margin:0 0 10px}
+.status.ok{color:var(--ok)}.status.bad{color:var(--bad)}
+ul#errs{margin:0;padding-left:20px}
+ul#errs li{margin:6px 0}
+.cta{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
+.btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+small{color:var(--mut)}
+footer{padding:0 0 32px;color:var(--mut);font-size:.88rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Проверка карточки Uzum по правилам модерации</h1>
+  <p class="lead">Вставьте тексты своей карточки — нарушения появятся справа сразу. Проверяем стоп-слова (русские и узбекские), лишние символы и эмодзи в названии, контакты, «!!!», язык полей. Бесплатно, текст никуда не отправляется.</p>
+</header>
+<div class="layout">
+<form id="f" autocomplete="off">
+  <fieldset><legend>Название</legend>
+    <label for="name_ru">Русский (кириллица)</label><input id="name_ru" placeholder="Термокружка из нержавеющей стали, 500 мл, черная">
+    <label for="name_uz">O‘zbekcha (lotin)</label><input id="name_uz" placeholder="Zanglamaydigan po‘latdan termokruzhka, 500 ml, qora">
+  </fieldset>
+  <fieldset><legend>Краткое описание</legend>
+    <label for="short_ru">Русский</label><input id="short_ru">
+    <label for="short_uz">O‘zbekcha</label><input id="short_uz">
+  </fieldset>
+  <fieldset><legend>Описание</legend>
+    <label for="description_ru">Русский</label><textarea id="description_ru"></textarea>
+    <label for="description_uz">O‘zbekcha</label><textarea id="description_uz"></textarea>
+  </fieldset>
+</form>
+<section class="result" aria-live="polite">
+  <p class="status" id="status">Начните вводить текст карточки</p>
+  <ul id="errs"></ul>
+  <div class="cta">
+    <p><b>Не хотите писать карточку дважды?</b> Пришлите фото товара в Telegram — KartaPro напишет название, описание и характеристики на узбекском и русском и проверит их по этим же правилам.</p>
+    <a class="btn" href="https://t.me/kartapro_uz_bot" target="_blank" rel="noopener">Сделать карточку по фото — 5 бесплатно</a>
+  </div>
+</section>
+</div>
+<footer><small>Правила взяты из инструкции продавца Uzum Market (раздел 5, декабрь 2026). Проверка помогает, но окончательное решение принимает модератор. KartaPro не связан с Uzum Market.</small></footer>
+</div>
+<script>
+// --- RULES:START (порт kartapro/rules.py; держать в синхроне) ---
+const STOP_WORDS = ["акция","бесплатно","заказать","закажите","купить","купите","кэшбек","кешбэк","новинка","new","оригинал","распродажа","sale","скидка","скидки","тренд","топ","хит","aksiya","bepul","buyurtma bering","sotib oling","keshbek","yangilik","original","chegirma","xit","top","trend"];
+const STOP_PHRASES = ["дешево","дёшево","дешевле","дороже","самый дешевый","самый дешёвый","выгодная цена","доступная цена","низкая цена","супер цена","отличная цена","идеальная цена","лучший","лучшее качество","лучше чем","самый лучший","номер 1","№1","только у нас","лидер продаж","товар года","нет аналогов","arzon","eng yaxshi","eng arzon","faqat bizda","sotuv yetakchisi","raqobatchilardan yaxshi"];
+const NAME_OK = /^[\p{L}\p{N}_\s,.:;\-–()/“”%x*«»"'‘’ʻʼ+]+$/u;
+const CONTACTS = /https?:\/\/|www\.|@\w|t\.me\/|\+?\d[\d\s\-()]{8,}\d/;
+const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u;
+const REPEAT_PUNCT = /([!?.,])\1{2,}|[!?]{2,}/;
+const CYR = /[А-Яа-яЁё]/g, CYR1 = /[А-Яа-яЁё]/;
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function stop(text) {
+  const low = text.toLowerCase();
+  const found = STOP_WORDS.filter(w => new RegExp(`(?<![\\p{L}\\p{N}_])${esc(w)}(?![\\p{L}\\p{N}_])`, "u").test(low));
+  return found.concat(STOP_PHRASES.filter(p => low.includes(p)));
+}
+function check(card) {
+  const errs = [];
+  for (const lang of ["ru", "uz"]) {
+    const name = (card["name_" + lang] || "").trim();
+    if (!name) continue;
+    if (name.split(/\s+/).length < 3) errs.push(`название (${lang}) короче трёх слов`);
+    if (!/^[\p{Lu}\p{N}]/u.test(name)) errs.push(`название (${lang}) должно начинаться с большой буквы`);
+    if (!NAME_OK.test(name)) errs.push(`в названии (${lang}) лишние символы: разрешены только , . : ; - – ( ) / “” % x *`);
+    if (EMOJI.test(name)) errs.push(`эмодзи в названии (${lang})`);
+  }
+  const fields = [["название", "name"], ["краткое описание", "short"], ["описание", "description"]];
+  for (const lang of ["ru", "uz"]) for (const [label, key] of fields) {
+    const text = card[`${key}_${lang}`] || "", field = `${label} (${lang})`;
+    if (!text.trim()) continue;
+    const w = stop(text);
+    if (w.length) errs.push(`стоп-слова в поле «${field}»: ${w.join(", ")}`);
+    if (CONTACTS.test(text)) errs.push(`контакты или ссылки в поле «${field}»`);
+    if (REPEAT_PUNCT.test(text)) errs.push(`повторяющиеся знаки препинания в поле «${field}»`);
+    if (lang === "uz" && (text.match(CYR) || []).length > 2) errs.push(`поле «${field}» должно быть латиницей`);
+    if (lang === "ru" && !CYR1.test(text)) errs.push(`поле «${field}» должно быть на русском (кириллицей)`);
+  }
+  const missing = ["name", "short", "description"].flatMap(k => ["ru", "uz"].filter(l => !(card[`${k}_${l}`] || "").trim()).map(l => `${k}_${l}`));
+  return { errs: [...new Set(errs)], missing };
+}
+// --- RULES:END ---
+const ids = ["name_ru","name_uz","short_ru","short_uz","description_ru","description_uz"];
+const LABEL = {name:"название", short:"краткое описание", description:"описание"};
+function render() {
+  const card = Object.fromEntries(ids.map(id => [id, document.getElementById(id).value]));
+  const { errs, missing } = check(card);
+  const st = document.getElementById("status"), ul = document.getElementById("errs");
+  ul.replaceChildren();
+  if (missing.length === ids.length) { st.textContent = "Начните вводить текст карточки"; st.className = "status"; return; }
+  const items = errs.concat(missing.map(m => { const [k, l] = m.split("_"); return `не заполнено: ${LABEL[k]} (${l}) — Uzum требует оба языка`; }));
+  st.textContent = errs.length ? `Найдено нарушений: ${errs.length}` : (missing.length ? "Нарушений нет, но заполнены не все поля" : "Нарушений не найдено ✓");
+  st.className = "status " + (errs.length ? "bad" : "ok");
+  for (const t of items) { const li = document.createElement("li"); li.textContent = t; ul.append(li); }
+}
+document.getElementById("f").addEventListener("input", render);
+</script>
+</body>
+</html>
