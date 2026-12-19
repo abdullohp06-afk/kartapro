@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор прибыли продавца Uzum Market — бесплатно · KartaPro</title>
+<meta name="description" content="Посчитайте, сколько вы реально зарабатываете с одной продажи на Uzum: комиссия, логистика, себестоимость, возвраты. И какую цену поставить, чтобы выйти на нужную маржу.">
+<style>
+:root{--bg:#f7f5ff;--ink:#17132b;--mut:#5d5874;--acc:#6b3df5;--card:#fff;--bad:#c2261d;--ok:#1d7a46;--line:#dcd7ef}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
+.wrap{max-width:1040px;margin:0 auto;padding:0 18px}
+header{padding:40px 0 18px}
+h1{font-size:clamp(1.7rem,6vw,2.6rem);line-height:1.12;margin:0 0 10px;letter-spacing:-.015em;text-wrap:balance}
+.lead{color:var(--mut);margin:0;max-width:40em}
+.layout{display:grid;gap:18px;padding:18px 0 40px}
+form,.result{background:var(--card);border-radius:18px;padding:18px}
+label{display:block;font-size:.88rem;color:var(--mut);margin:12px 0 4px}
+input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:#fff}
+input:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
+.hint{font-size:.8rem;color:var(--mut)}
+@media (min-width:860px){.layout{grid-template-columns:1fr 1fr}.result{position:sticky;top:16px;align-self:start}}
+.big{font-size:2.2rem;font-weight:700;margin:4px 0}
+.big.bad{color:var(--bad)}.big.ok{color:var(--ok)}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+td{padding:6px 0;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cta{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none}
+.btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+footer{padding:0 0 32px;color:var(--mut);font-size:.88rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Калькулятор прибыли продавца Uzum</h1>
+  <p class="lead">Сколько вы реально зарабатываете с одной продажи после комиссии, логистики и возвратов — и какую цену поставить, чтобы выйти на нужную маржу. Комиссию и логистику возьмите в своём кабинете продавца: они зависят от категории.</p>
+</header>
+<div class="layout">
+<form id="f" autocomplete="off">
+  <label for="price">Цена продажи, сум</label><input id="price" type="number" min="0" step="1000" value="150000">
+  <label for="cost">Себестоимость товара, сум</label><input id="cost" type="number" min="0" step="1000" value="70000">
+  <label for="commission">Комиссия Uzum, %</label><input id="commission" type="number" min="0" max="100" step="0.5" value="15">
+  <span class="hint">Своя для каждой категории — смотрите в кабинете продавца.</span>
+  <label for="logistics">Логистика и хранение за единицу, сум</label><input id="logistics" type="number" min="0" step="500" value="8000">
+  <label for="other">Прочие расходы на единицу (упаковка, реклама), сум</label><input id="other" type="number" min="0" step="500" value="5000">
+  <label for="returns">Доля возвратов, %</label><input id="returns" type="number" min="0" max="100" step="1" value="5">
+  <span class="hint">При возврате теряются логистика и прочие расходы; товар возвращается на склад.</span>
+  <label for="target">Желаемая маржа, % от цены</label><input id="target" type="number" min="0" max="90" step="1" value="20">
+  <label for="qty">Продаж в месяц, шт.</label><input id="qty" type="number" min="0" step="1" value="100">
+</form>
+<section class="result" aria-live="polite">
+  <div>Прибыль с одной продажи</div>
+  <p class="big" id="profit">—</p>
+  <div id="margin" class="hint"></div>
+  <table id="tbl"></table>
+  <p id="advice"></p>
+  <div class="cta">
+    <p><b>Больше продаж — та же прибыль на единицу.</b> Хорошая карточка на двух языках поднимает товар в поиске. KartaPro делает её по фото за 30 секунд.</p>
+    <a class="btn" href="https://t.me/kartapro_uz_bot" target="_blank" rel="noopener">Сделать карточку — 5 бесплатно</a>
+    <p class="hint" style="margin-top:12px">Уже есть карточка? <a href="checker.html">Проверьте её по правилам модерации</a>.</p>
+  </div>
+</section>
+</div>
+<footer>Расчёт ориентировочный. Налоги не учтены. KartaPro не связан с Uzum Market.</footer>
+</div>
+<script>
+// --- CALC:START ---
+// Экономика одной продажи с учётом возвратов: возвращённый заказ не приносит выручки и комиссии,
+// но логистика и прочие расходы по нему потеряны; товар (себестоимость) возвращается.
+function calc({price, cost, commission, logistics, other, returns}) {
+  const r = Math.min(Math.max(returns, 0), 99.9) / 100, c = commission / 100;
+  const sold = 1 - r;                               // доля заказов, которые остались у покупателя
+  const perOrder = sold * (price * (1 - c) - cost) - (logistics + other);
+  const profit = perOrder / sold;                   // на одну состоявшуюся продажу
+  return { profit, margin: price > 0 ? profit / price * 100 : 0, commissionSum: price * c };
+}
+// цена, при которой маржа = target% (решаем линейное уравнение по цене)
+function priceFor(target, p) {
+  const r = Math.min(Math.max(p.returns, 0), 99.9) / 100, c = p.commission / 100, t = target / 100;
+  const k = (1 - c) - t;                            // profit = price*(1-c) - cost - (log+oth)/(1-r) = t*price
+  return k > 0 ? (p.cost + (p.logistics + p.other) / (1 - r)) / k : Infinity;
+}
+// --- CALC:END ---
+const ids = ["price","cost","commission","logistics","other","returns","target","qty"];
+const fmt = n => Math.round(n).toLocaleString("ru-RU").replace(/ /g, " ") + " сум";
+function render() {
+  const v = Object.fromEntries(ids.map(id => [id, parseFloat(document.getElementById(id).value) || 0]));
+  const res = calc(v), need = priceFor(v.target, v);
+  const el = document.getElementById("profit");
+  el.textContent = fmt(res.profit);
+  el.className = "big " + (res.profit < 0 ? "bad" : "ok");
+  document.getElementById("margin").textContent = `Маржа ${res.margin.toFixed(1)}% от цены · в месяц ≈ ${fmt(res.profit * v.qty)}`;
+  const rows = [["Цена", v.price], ["Комиссия Uzum", -res.commissionSum], ["Себестоимость", -v.cost],
+                ["Логистика и прочее с учётом возвратов", -(v.logistics + v.other) / (1 - Math.min(v.returns, 99.9) / 100)], ["Прибыль", res.profit]];
+  const tbl = document.getElementById("tbl"); tbl.replaceChildren();
+  for (const [k, n] of rows) { const tr = tbl.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = fmt(n); }
+  document.getElementById("advice").textContent = isFinite(need)
+    ? (need <= v.price ? `Маржа ${v.target}% достигается уже при цене от ${fmt(need)}.` : `Для маржи ${v.target}% поставьте цену не ниже ${fmt(need)}.`)
+    : `Маржа ${v.target}% недостижима при комиссии ${v.commission}%: снизьте цель или расходы.`;
+}
+document.getElementById("f").addEventListener("input", render);
+render();
+</script>
+</body>
+</html>
