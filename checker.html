@@ -73,10 +73,10 @@ footer{padding:0 0 32px;color:var(--mut);font-size:.88rem}
 </div>
 <script>
 // --- RULES:START (порт kartapro/rules.py; держать в синхроне) ---
-const STOP_WORDS = ["акция","бесплатно","заказать","закажите","купить","купите","кэшбек","кешбэк","новинка","new","оригинал","распродажа","sale","скидка","скидки","тренд","топ","хит","aksiya","bepul","buyurtma bering","sotib oling","keshbek","yangilik","original","chegirma","xit","top","trend"];
-const STOP_PHRASES = ["дешево","дёшево","дешевле","дороже","самый дешевый","самый дешёвый","выгодная цена","доступная цена","низкая цена","супер цена","отличная цена","идеальная цена","лучший","лучшее качество","лучше чем","самый лучший","номер 1","№1","только у нас","лидер продаж","товар года","нет аналогов","arzon","eng yaxshi","eng arzon","faqat bizda","sotuv yetakchisi","raqobatchilardan yaxshi"];
-const NAME_OK = /^[\p{L}\p{N}_\s,.:;\-–()/“”%x*«»"'‘’ʻʼ+]+$/u;
-const CONTACTS = /https?:\/\/|www\.|@\w|t\.me\/|\+?\d[\d\s\-()]{8,}\d/;
+const STOP_WORDS = ["акция","бесплатно","заказать","закажите","купить","купите","кэшбек","кешбэк","новинка","new","оригинал","распродажа","sale","скидка","скидки","тренд","хит","aksiya","bepul","buyurtma bering","sotib oling","keshbek","yangilik","original","chegirma","xit","trend"];
+const STOP_PHRASES = ["дешево","дёшево","дешевле","дороже","самый дешевый","самый дешёвый","выгодная цена","доступная цена","низкая цена","супер цена","отличная цена","идеальная цена","лучший","лучшее качество","лучше чем","самый лучший","номер 1","№1","только у нас","лидер продаж","товар года","нет аналогов","топ продаж","топ товар","arzon","eng yaxshi","eng arzon","faqat bizda","sotuv yetakchisi","raqobatchilardan yaxshi","top sotuv","top mahsulot"];
+const NAME_OK = /^[\p{L}\p{N}_\s,.:;\-–()/“”%x×*«»"'‘’ʻʼ+]+$/u;
+const CONTACTS = /https?:\/\/|www\.|@\w|t\.me\/|\+\d[\d\s\-()]{8,}\d|(?<!\d)998[\d\s\-]{7,}\d/;
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u;
 const REPEAT_PUNCT = /([!?.,])\1{2,}|[!?]{2,}/;
 const CYR = /[А-Яа-яЁё]/g, CYR1 = /[А-Яа-яЁё]/;
@@ -84,7 +84,7 @@ const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function stop(text) {
   const low = text.toLowerCase();
   const found = STOP_WORDS.filter(w => new RegExp(`(?<![\\p{L}\\p{N}_])${esc(w)}(?![\\p{L}\\p{N}_])`, "u").test(low));
-  return found.concat(STOP_PHRASES.filter(p => low.includes(p)));
+  return found.concat(STOP_PHRASES.filter(p => new RegExp(`(?<![\\p{L}\\p{N}_])${esc(p)}` + (/\d$/.test(p) ? "(?!\\d)" : ""), "u").test(low)));
 }
 function check(card) {
   const errs = [];
@@ -92,7 +92,7 @@ function check(card) {
     const name = (card["name_" + lang] || "").trim();
     if (!name) continue;
     if (name.split(/\s+/).length < 3) errs.push(`название (${lang}) короче трёх слов`);
-    if (!/^[\p{Lu}\p{N}]/u.test(name)) errs.push(`название (${lang}) должно начинаться с большой буквы`);
+    const first = name.match(/\p{L}+/u); if (first && !/^\p{N}/u.test(name) && first[0] === first[0].toLowerCase()) errs.push(`название (${lang}) должно начинаться с большой буквы`);
     if (!NAME_OK.test(name)) errs.push(`в названии (${lang}) лишние символы: разрешены только , . : ; - – ( ) / “” % x *`);
     if (EMOJI.test(name)) errs.push(`эмодзи в названии (${lang})`);
   }

@@ -7,18 +7,18 @@ import re
 # Стоп-слова из инструкции Uzum + их узбекские соответствия.
 STOP_WORDS = [
     "акция", "бесплатно", "заказать", "закажите", "купить", "купите", "кэшбек", "кешбэк", "новинка", "new",
-    "оригинал", "распродажа", "sale", "скидка", "скидки", "тренд", "топ", "хит",
-    "aksiya", "bepul", "buyurtma bering", "sotib oling", "keshbek", "yangilik", "original", "chegirma", "xit", "top", "trend",
+    "оригинал", "распродажа", "sale", "скидка", "скидки", "тренд", "хит",
+    "aksiya", "bepul", "buyurtma bering", "sotib oling", "keshbek", "yangilik", "original", "chegirma", "xit", "trend",
 ]
 STOP_PHRASES = [
     "дешево", "дёшево", "дешевле", "дороже", "самый дешевый", "самый дешёвый", "выгодная цена", "доступная цена",
     "низкая цена", "супер цена", "отличная цена", "идеальная цена", "лучший", "лучшее качество", "лучше чем",
-    "самый лучший", "номер 1", "№1", "только у нас", "лидер продаж", "товар года", "нет аналогов",
-    "arzon", "eng yaxshi", "eng arzon", "faqat bizda", "sotuv yetakchisi", "raqobatchilardan yaxshi",
+    "самый лучший", "номер 1", "№1", "только у нас", "лидер продаж", "товар года", "нет аналогов", "топ продаж", "топ товар",
+    "arzon", "eng yaxshi", "eng arzon", "faqat bizda", "sotuv yetakchisi", "raqobatchilardan yaxshi", "top sotuv", "top mahsulot",
 ]
 # В названии разрешены буквы, цифры, пробел и , . : ; - – ( ) / “” % x * — плюс кавычки «» " и апострофы узбекской латиницы.
-NAME_OK = re.compile(r"^[\w\s,.:;\-–()/“”%x*«»\"'‘’ʻʼ+]+$")
-CONTACTS = re.compile(r"https?://|www\.|@\w|t\.me/|\+?\d[\d\s\-()]{8,}\d")
+NAME_OK = re.compile(r"^[\w\s,.:;\-–()/“”%x×*«»\"'‘’ʻʼ+]+$")
+CONTACTS = re.compile(r"https?://|www\.|@\w|t\.me/|\+\d[\d\s\-()]{8,}\d|(?<!\d)998[\d\s\-]{7,}\d")  # телефон: с + или 998, не штрихкод/артикул
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿️]")
 REPEAT_PUNCT = re.compile(r"([!?.,])\1{2,}|[!?]{2,}")
 CYR, LAT = re.compile(r"[А-Яа-яЁё]"), re.compile(r"[A-Za-z]")
@@ -26,7 +26,8 @@ CYR, LAT = re.compile(r"[А-Яа-яЁё]"), re.compile(r"[A-Za-z]")
 def _stop(text):
     low = text.lower()
     found = [w for w in STOP_WORDS if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", low)]
-    found += [p for p in STOP_PHRASES if p in low]
+    # слева граница слова («подороже» не ловим); справа — только после цифры («номер 12» ≠ «номер 1»), «arzonroq» ловим
+    found += [p for p in STOP_PHRASES if re.search(rf"(?<!\w){re.escape(p)}" + (r"(?!\d)" if p[-1].isdigit() else ""), low)]
     return found
 
 def _texts(card):
@@ -44,7 +45,8 @@ def check(card):
         name = card[f"name_{lang}"].strip()
         if len(name.split()) < 3:
             errs.append(f"название ({lang}) короче трёх слов")
-        if name and not name[0].isupper() and not name[0].isdigit():
+        first = re.search(r"[^\W\d_]+", name)  # первое слово из букв; бренды вроде iPhone не трогаем
+        if first and not name[0].isdigit() and first.group() == first.group().lower():
             errs.append(f"название ({lang}) должно начинаться с большой буквы")
         if not NAME_OK.match(name or "-"):
             errs.append(f"в названии ({lang}) лишние символы: разрешены только , . : ; - – ( ) / “” % x *")
@@ -80,4 +82,8 @@ if __name__ == "__main__":
                  "chegirma", "eng arzon", "контакты", "повторяющиеся", "кириллицей"):
         assert must in joined, (must, e)
     assert "top" not in " ".join(_stop("Topish oson"))  # «top» не ловится внутри слова
+    for ok in ("Топ женский спортивный, черный", "Кисть номер 12 для рисования", "Коврик 120×60 см, серый", "iPhone uchun g‘ilof, qora", "Штрихкод 4607001234567"):
+        assert not [e for e in check(dict(good, name_ru=ok if CYR.search(ok) else good["name_ru"], name_uz=ok if not CYR.search(ok) else good["name_uz"], description_ru=ok if CYR.search(ok) else good["description_ru"])) if "контакт" in e or "стоп" in e or "символ" in e or "буквы" in e], ok
+    assert "топ продаж" in _stop("Топ продаж сезона") and "номер 1" in _stop("Номер 1 в городе") and _stop("arzonroq narx")
+    assert CONTACTS.search("+998 90 123 45 67") and CONTACTS.search("998901234567")
     print("rules ok")

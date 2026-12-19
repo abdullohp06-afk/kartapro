@@ -14,10 +14,10 @@ import rules
 HERE = os.path.dirname(os.path.abspath(__file__))
 _env = os.path.join(HERE, ".env")
 if os.path.exists(_env):
-    for line in open(_env, encoding="utf-8"):
+    for line in open(_env, encoding="utf-8-sig"):  # utf-8-sig: Блокнот сохраняет с BOM
         k, _, v = line.strip().partition("=")
         if k and v and not k.startswith("#"):
-            os.environ.setdefault(k, v)
+            os.environ.setdefault(k.strip(), v.strip().strip('"\''))
 
 MODEL = os.environ.get("MODEL", "claude-opus-5-5")
 DATA = os.environ.get("DATA_DIR", os.path.join(HERE, "data"))
@@ -58,6 +58,11 @@ def load(name, default):
         return json.load(open(os.path.join(DATA, name), encoding="utf-8"))
     except FileNotFoundError:
         return default
+    except json.JSONDecodeError:  # битый файл (OneDrive, ручная правка): сохраняем копию, не молча
+        bad = os.path.join(DATA, name)
+        os.replace(bad, bad + f".bad-{int(time.time())}")
+        print(f"{name} повреждён, копия сохранена как {name}.bad-*", file=sys.stderr)
+        return default
 
 def save(name, obj):
     os.makedirs(DATA, exist_ok=True)
@@ -84,7 +89,7 @@ def send(chat, text):
     for i in range(0, len(text), 4000):  # лимит Telegram 4096 символов
         try:
             tg("sendMessage", chat_id=chat, text=text[i:i + 4000], disable_web_page_preview=True)
-        except urllib.error.URLError as e:
+        except OSError as e:  # URLError, таймауты и обрывы соединения
             print("send error:", e, file=sys.stderr)
 
 # ---------- Claude ----------
@@ -109,7 +114,9 @@ def ask(client, messages):
 def make_card(client, photo, caption):
     content = []
     if photo:
-        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+        mime = ("image/png" if photo[:4] == b"\x89PNG" else "image/webp" if photo[8:12] == b"WEBP"
+                else "image/gif" if photo[:4] == b"GIF8" else "image/jpeg")
+        content.append({"type": "image", "source": {"type": "base64", "media_type": mime,
                                                     "data": base64.b64encode(photo).decode()}})
     content.append({"type": "text", "text": caption or "Составь карточку по фото."})
     msgs = [{"role": "user", "content": content}]
@@ -169,7 +176,7 @@ class Bot:
         if photo_id:
             try:
                 photo = download_photo(photo_id)
-            except urllib.error.URLError:
+            except OSError:
                 photo = None
             if not photo or len(photo) > MAX_PHOTO:
                 return ["Не получилось загрузить фото. Пришлите его ещё раз, до 5 МБ."]
@@ -186,21 +193,31 @@ class Bot:
         return msgs
 
     def run(self):
-        offset = 0
+        offset, albums = 0, {}  # albums: chat -> последний media_group_id
         print(f"KartaPro запущен, модель {MODEL}")
         while True:
             try:
                 updates = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message"])
-            except (urllib.error.URLError, TimeoutError) as e:
+            except OSError as e:  # URLError и TimeoutError — подклассы OSError
                 print("Telegram error:", e, file=sys.stderr); time.sleep(5); continue
             for upd in updates:
                 offset = upd["update_id"] + 1
                 m = upd.get("message") or {}
                 if m.get("chat", {}).get("type") != "private":
                     continue
-                photo_id = m["photo"][-1]["file_id"] if m.get("photo") else None  # последний — самый крупный
-                for msg in self.handle(m["chat"]["id"], m.get("text") or m.get("caption"), photo_id):
-                    send(m["chat"]["id"], msg)
+                chat, album = m["chat"]["id"], m.get("media_group_id")
+                if album and albums.get(chat) == album:
+                    continue  # альбом = одна карточка по первому фото, а не N списанных бесплатных
+                albums[chat] = album
+                doc = m.get("document") or {}
+                photo_id = (m["photo"][-1]["file_id"] if m.get("photo")  # последний — самый крупный
+                            else doc["file_id"] if doc.get("mime_type", "").startswith("image/") else None)  # фото «файлом»
+                try:
+                    for msg in self.handle(chat, m.get("text") or m.get("caption"), photo_id):
+                        send(chat, msg)
+                except Exception as e:  # одно плохое сообщение не должно ронять бота
+                    print("handle error:", type(e).__name__, e, file=sys.stderr)
+                    send(chat, "Что-то пошло не так. Попробуйте ещё раз.")
 
 # ---------- самопроверка без сети ----------
 def selftest():
@@ -233,10 +250,31 @@ def selftest():
     replies.append(good)
     assert any("Футболка" in o for o in b.handle(1, "", "file3"))
     assert Bot(None).users["1"]["cards"] == FREE_CARDS + 1  # счётчик пережил перезапуск
+    # цикл: альбом -> одна карточка, фото файлом принимается, падение handle не роняет бота
+    msg = lambda uid, **k: {"update_id": uid, "message": dict({"chat": {"id": 7, "type": "private"}}, **k)}
+    batches = [[msg(1, photo=[{"file_id": "a"}], media_group_id="g", caption="x"), msg(2, photo=[{"file_id": "b"}], media_group_id="g"),
+                msg(3, document={"file_id": "d", "mime_type": "image/png"}), msg(4, text="boom")]]
+    def fake_tg(method, **p):
+        if batches:
+            return batches.pop(0)
+        raise KeyboardInterrupt
+    globals()["tg"] = fake_tg
+    seen = []
+    def fake_handle(chat, text, pid):
+        if text == "boom":
+            raise ValueError("boom")
+        seen.append(pid); return []
+    r = Bot(None); r.handle = fake_handle
+    try:
+        r.run()
+    except KeyboardInterrupt:
+        pass
+    assert seen == ["a", "d"], seen
+    assert sent[-1].startswith("Что-то пошло не так"), sent[-1]
     print("selftest ok")
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
     else:
-        Bot(anthropic.Anthropic()).run()
+        Bot(anthropic.Anthropic(timeout=90, max_retries=1)).run()  # зависший запрос не держит всех по 10 минут
