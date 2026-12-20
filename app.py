@@ -23,6 +23,12 @@ MODEL = os.environ.get("MODEL", "claude-opus-5-5")
 DATA = os.environ.get("DATA_DIR", os.path.join(HERE, "data"))
 FREE_CARDS = int(os.environ.get("FREE_CARDS", "5"))
 PRICE = os.environ.get("PRICE", "149 000 сум в месяц")
+PRICE_UZ = os.environ.get("PRICE_UZ", "oyiga 149 000 so‘m")
+
+def pay_text():
+    c = os.environ.get("OWNER_CONTACT", "@bussines_cl")
+    return (f"Подписка: {PRICE}, карточек без лимита.\nОплата: Click или Payme. Напишите {c} — пришлю реквизиты и включу подписку.\n\n"
+            f"Obuna: {PRICE_UZ}, kartochkalar cheksiz.\nTo‘lov: Click yoki Payme. {c} ga yozing — rekvizitlarni yuboraman va obunani yoqaman.")
 MAX_PHOTO = 5 * 1024 * 1024  # Uzum принимает фото до 5 МБ; больше нам и не нужно
 
 S = {"type": "string"}
@@ -167,11 +173,11 @@ class Bot:
         if text and text.startswith("/start"):
             return [HELLO.format(free=FREE_CARDS)]
         if text and text.startswith(("/pay", "/tarif")):
-            return [f"Подписка: {PRICE}, без лимита карточек. Для оплаты напишите: {os.environ.get('OWNER_CONTACT', 'администратору бота')}"]
+            return [pay_text()]
         if not photo_id and len((text or "").strip()) < 15:
             return ["Пришлите фото товара или опишите товар подробнее: что это, бренд, размер, материал."]
         if not self.allowed(u):
-            return [f"Бесплатные карточки закончились. Подписка: {PRICE}, без лимита. /pay — как оплатить."]
+            return [f"Бесплатные карточки закончились ({FREE_CARDS} из {FREE_CARDS}).\nBepul kartochkalar tugadi ({FREE_CARDS}/{FREE_CARDS}).\n\n" + pay_text()]
         photo = None
         if photo_id:
             try:
@@ -245,7 +251,9 @@ def selftest():
     assert any("Какой состав" in o for o in out) and out[-1] == "Осталось бесплатных карточек: 4."
     assert calls[0][0]["content"][0]["type"] == "image"
     b.users["1"]["cards"] = FREE_CARDS
-    assert "закончились" in b.handle(1, "ещё одну", "file2")[0]
+    wall = b.handle(1, "ещё одну", "file2")[0]
+    assert "закончились" in wall and "tugadi" in wall and PRICE in wall and "Payme" in wall and "@" in wall, wall
+    assert "администратор" not in b.handle(1, "/pay", None)[0]
     b.users["1"]["paid_until"] = "2999-01-01"
     replies.append(good)
     assert any("Футболка" in o for o in b.handle(1, "", "file3"))
