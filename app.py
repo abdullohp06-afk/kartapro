@@ -24,11 +24,13 @@ DATA = os.environ.get("DATA_DIR", os.path.join(HERE, "data"))
 FREE_CARDS = int(os.environ.get("FREE_CARDS", "5"))
 PRICE = os.environ.get("PRICE", "149 000 сум в месяц")
 PRICE_UZ = os.environ.get("PRICE_UZ", "oyiga 149 000 so‘m")
+STARS = int(os.environ.get("STARS_MONTH", "500"))  # цена месяца в звёздах Telegram
 
 def pay_text():
     c = os.environ.get("OWNER_CONTACT", "@bussines_cl")
     return (f"Подписка: {PRICE}, карточек без лимита.\nОплата: Click или Payme. Напишите {c} — пришлю реквизиты и включу подписку.\n\n"
-            f"Obuna: {PRICE_UZ}, kartochkalar cheksiz.\nTo‘lov: Click yoki Payme. {c} ga yozing — rekvizitlarni yuboraman va obunani yoqaman.")
+            f"Obuna: {PRICE_UZ}, kartochkalar cheksiz.\nTo‘lov: Click yoki Payme. {c} ga yozing — rekvizitlarni yuboraman va obunani yoqaman.\n\n"
+            f"Или сразу здесь: {STARS} ⭐ за 30 дней, кнопка оплаты ниже. · Yoki shu yerda: 30 kunga {STARS} ⭐.")
 MAX_PHOTO = 5 * 1024 * 1024  # Uzum принимает фото до 5 МБ; больше нам и не нужно
 
 S = {"type": "string"}
@@ -90,6 +92,14 @@ def download_photo(file_id):
     url = f"https://api.telegram.org/file/bot{os.environ['TELEGRAM_TOKEN']}/{f['file_path']}"
     with urllib.request.urlopen(url, timeout=60) as r:
         return r.read(MAX_PHOTO + 1)
+
+def invoice(chat):
+    # Звёзды (XTR) не требуют платёжного провайдера: provider_token пустой
+    try:
+        tg("sendInvoice", chat_id=chat, title="KartaPro: 30 дней", description="Карточки Uzum на uz/ru без лимита, 30 дней.",
+           payload="month", currency="XTR", prices=[{"label": "30 дней", "amount": STARS}], provider_token="")
+    except OSError as e:
+        print("invoice error:", e, file=sys.stderr)
 
 def send(chat, text):
     for i in range(0, len(text), 4000):  # лимит Telegram 4096 символов
@@ -171,12 +181,18 @@ class Bot:
     def handle(self, chat, text, photo_id):
         u = self.users.setdefault(str(chat), {"cards": 0})
         if text and text.startswith("/start"):
+            src = text.split(maxsplit=1)[1:]  # t.me/kartapro_uz_bot?start=tiktok → откуда пришёл клиент
+            if src and "src" not in u:
+                u["src"] = src[0][:32]
+                save("users.json", self.users)
             return [HELLO.format(free=FREE_CARDS)]
         if text and text.startswith(("/pay", "/tarif")):
+            invoice(chat)
             return [pay_text()]
         if not photo_id and len((text or "").strip()) < 15:
             return ["Пришлите фото товара или опишите товар подробнее: что это, бренд, размер, материал."]
         if not self.allowed(u):
+            invoice(chat)
             return [f"Бесплатные карточки закончились ({FREE_CARDS} из {FREE_CARDS}).\nBepul kartochkalar tugadi ({FREE_CARDS}/{FREE_CARDS}).\n\n" + pay_text()]
         photo = None
         if photo_id:
@@ -198,17 +214,40 @@ class Bot:
             msgs.append(f"Осталось бесплатных карточек: {left}.")
         return msgs
 
+    def paid(self, chat, charge_id):
+        """Оплата звёздами: +30 дней от конца текущей подписки. Один платёж учитывается один раз."""
+        u = self.users.setdefault(str(chat), {"cards": 0})
+        if charge_id in u.setdefault("charges", []):
+            return
+        today = datetime.date.today()
+        start = max(today, datetime.date.fromisoformat(u["paid_until"]) if u.get("paid_until") else today)
+        u["paid_until"] = (start + datetime.timedelta(days=30)).isoformat()
+        u["charges"].append(charge_id)
+        save("users.json", self.users)
+        send(chat, f"Оплата получена, спасибо! Подписка до {u['paid_until']}. Присылайте фото товаров.\nTo‘lov qabul qilindi. Obuna {u['paid_until']} gacha.")
+
     def run(self):
         offset, albums = 0, {}  # albums: chat -> последний media_group_id
         print(f"KartaPro запущен, модель {MODEL}")
         while True:
             try:
-                updates = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message"])
+                updates = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message", "pre_checkout_query"])
             except OSError as e:  # URLError и TimeoutError — подклассы OSError
                 print("Telegram error:", e, file=sys.stderr); time.sleep(5); continue
             for upd in updates:
                 offset = upd["update_id"] + 1
+                q = upd.get("pre_checkout_query")
+                if q:  # Telegram ждёт ответ 10 секунд, иначе платёж отменится
+                    ok = q.get("invoice_payload") == "month" and q.get("currency") == "XTR" and q.get("total_amount") == STARS
+                    try:
+                        tg("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=ok, **({} if ok else {"error_message": "Цена изменилась, нажмите /pay ещё раз."}))
+                    except OSError as e:
+                        print("precheckout error:", e, file=sys.stderr)
+                    continue
                 m = upd.get("message") or {}
+                if m.get("successful_payment"):
+                    self.paid(m["chat"]["id"], m["successful_payment"]["telegram_payment_charge_id"])
+                    continue
                 if m.get("chat", {}).get("type") != "private":
                     continue
                 chat, album = m["chat"]["id"], m.get("media_group_id")
@@ -228,9 +267,10 @@ class Bot:
 # ---------- самопроверка без сети ----------
 def selftest():
     import tempfile
-    global DATA, download_photo, send
+    global DATA, download_photo, send, invoice
     DATA = tempfile.mkdtemp()
-    sent = []
+    sent, invoices = [], []
+    invoice = lambda c: invoices.append(c)
     send = lambda c, t: sent.append(t)
     download_photo = lambda fid: b"\xff\xd8fakejpeg"
     good = {"name_ru": "Футболка мужская хлопковая, белая", "name_uz": "Erkaklar futbolkasi paxtali, oq",
@@ -243,7 +283,9 @@ def selftest():
     calls = []
     globals()["ask"] = lambda client, msgs: (calls.append(msgs), replies.pop(0))[1]
     b = Bot(None)
-    assert "Uzum" in b.handle(1, "/start", None)[0]
+    assert "Uzum" in b.handle(1, "/start tiktok", None)[0] and b.users["1"]["src"] == "tiktok"
+    b.handle(1, "/start other", None)
+    assert b.users["1"]["src"] == "tiktok"  # первый источник не перезаписывается
     assert "фото" in b.handle(1, "привет", None)[0]
     out = b.handle(1, "белая, L", "file1")
     assert len(calls) == 2 and "стоп-слова" in calls[1][-1]["content"], calls  # вторая попытка получила нарушения
@@ -253,7 +295,13 @@ def selftest():
     b.users["1"]["cards"] = FREE_CARDS
     wall = b.handle(1, "ещё одну", "file2")[0]
     assert "закончились" in wall and "tugadi" in wall and PRICE in wall and "Payme" in wall and "@" in wall, wall
-    assert "администратор" not in b.handle(1, "/pay", None)[0]
+    assert invoices == [1], invoices  # стена оплаты сразу шлёт счёт в звёздах
+    assert "администратор" not in b.handle(1, "/pay", None)[0] and invoices == [1, 1]
+    b.paid(1, "ch1"); b.paid(1, "ch1")
+    d30 = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+    assert b.users["1"]["paid_until"] == d30 and b.allowed(b.users["1"]), b.users["1"]  # один платёж = 30 дней, не 60
+    b.paid(1, "ch2")
+    assert b.users["1"]["paid_until"] == (datetime.date.today() + datetime.timedelta(days=60)).isoformat()  # продление от конца
     b.users["1"]["paid_until"] = "2999-01-01"
     replies.append(good)
     assert any("Футболка" in o for o in b.handle(1, "", "file3"))
@@ -261,8 +309,14 @@ def selftest():
     # цикл: альбом -> одна карточка, фото файлом принимается, падение handle не роняет бота
     msg = lambda uid, **k: {"update_id": uid, "message": dict({"chat": {"id": 7, "type": "private"}}, **k)}
     batches = [[msg(1, photo=[{"file_id": "a"}], media_group_id="g", caption="x"), msg(2, photo=[{"file_id": "b"}], media_group_id="g"),
-                msg(3, document={"file_id": "d", "mime_type": "image/png"}), msg(4, text="boom")]]
+                msg(3, document={"file_id": "d", "mime_type": "image/png"}), msg(4, text="boom"),
+                {"update_id": 5, "pre_checkout_query": {"id": "q1", "invoice_payload": "month", "currency": "XTR", "total_amount": STARS}},
+                {"update_id": 6, "pre_checkout_query": {"id": "q2", "invoice_payload": "month", "currency": "XTR", "total_amount": 1}},
+                msg(7, successful_payment={"telegram_payment_charge_id": "ch9"})]]
+    answers = []
     def fake_tg(method, **p):
+        if method == "answerPreCheckoutQuery":
+            return answers.append((p["pre_checkout_query_id"], p["ok"]))
         if batches:
             return batches.pop(0)
         raise KeyboardInterrupt
@@ -278,7 +332,10 @@ def selftest():
     except KeyboardInterrupt:
         pass
     assert seen == ["a", "d"], seen
-    assert sent[-1].startswith("Что-то пошло не так"), sent[-1]
+    assert answers == [("q1", True), ("q2", False)], answers
+    assert "ch9" in r.users["7"]["charges"] and r.users["7"]["paid_until"] == d30
+    assert any(s.startswith("Что-то пошло не так") for s in sent), sent
+    assert sent[-1].startswith("Оплата получена"), sent[-1]
     print("selftest ok")
 
 if __name__ == "__main__":
