@@ -25,6 +25,9 @@ FREE_CARDS = int(os.environ.get("FREE_CARDS", "5"))
 PRICE = os.environ.get("PRICE", "149 000 сум в месяц")
 PRICE_UZ = os.environ.get("PRICE_UZ", "oyiga 149 000 so‘m")
 STARS = int(os.environ.get("STARS_MONTH", "500"))  # цена месяца в звёздах Telegram
+# Ручной режим: карточки делает владелец (пока нет баланса на API). Заказы пересылаются ему, его ответ уходит клиенту.
+MANUAL = os.environ.get("MANUAL") == "1"
+OWNER = os.environ.get("OWNER_CONTACT", "@bussines_cl").lstrip("@").lower()
 
 def pay_text():
     c = os.environ.get("OWNER_CONTACT", "@bussines_cl")
@@ -170,22 +173,28 @@ HELLO = ("Assalomu alaykum! Я делаю карточку товара для U
          "и проверяю её по правилам модерации.\n\nПришлите фото товара. В подписи можно добавить бренд, размер, "
          "состав — так карточка будет точнее.\n\nБесплатно: {free} карточек. KartaPro не связан с Uzum Market.")
 
+HELLO_MANUAL = ("Assalomu alaykum! Делаем карточку товара для Uzum Market на узбекском и русском, по правилам модерации. "
+                "Готово в течение 24 часов, сюда же.\n\nПришлите фото товара и в подписи что знаете: бренд, размер, состав, цвета.\n\n"
+                "Tovar rasmini yuboring — 24 soat ichida o‘zbek va rus tilidagi kartochkani shu yerga yuboramiz.\n\n"
+                "Бесплатно: {free} карточки. KartaPro не связан с Uzum Market.")
+
 class Bot:
     def __init__(self, client):
         self.client = client
-        self.users = load("users.json", {})  # chat -> {"cards": n, "paid_until": "YYYY-MM-DD"}
+        self.users = load("users.json", {})  # chat -> {"cards": n, "paid_until": "YYYY-MM-DD"}; "_owner" -> chat владельца
+        self.leads = load("leads.json", {})  # id пересланного владельцу сообщения -> chat клиента
 
     def allowed(self, u):
         return u.get("paid_until", "") >= datetime.date.today().isoformat() or u.get("cards", 0) < FREE_CARDS
 
-    def handle(self, chat, text, photo_id):
+    def handle(self, chat, text, photo_id, msg_id=None):
         u = self.users.setdefault(str(chat), {"cards": 0})
         if text and text.startswith("/start"):
             src = text.split(maxsplit=1)[1:]  # t.me/kartapro_uz_bot?start=tiktok → откуда пришёл клиент
             if src and "src" not in u:
                 u["src"] = src[0][:32]
                 save("users.json", self.users)
-            return [HELLO.format(free=FREE_CARDS)]
+            return [(HELLO_MANUAL if MANUAL else HELLO).format(free=FREE_CARDS)]
         if text and text.startswith(("/pay", "/tarif")):
             invoice(chat)
             return [pay_text()]
@@ -194,6 +203,8 @@ class Bot:
         if not self.allowed(u):
             invoice(chat)
             return [f"Бесплатные карточки закончились ({FREE_CARDS} из {FREE_CARDS}).\nBepul kartochkalar tugadi ({FREE_CARDS}/{FREE_CARDS}).\n\n" + pay_text()]
+        if MANUAL:
+            return self.order(chat, u, msg_id)
         photo = None
         if photo_id:
             try:
@@ -213,6 +224,36 @@ class Bot:
         if u.get("paid_until", "") < datetime.date.today().isoformat() and left >= 0:
             msgs.append(f"Осталось бесплатных карточек: {left}.")
         return msgs
+
+    def order(self, chat, u, msg_id):
+        owner = self.users.get("_owner")
+        if owner and msg_id:
+            fwd = tg("forwardMessage", chat_id=owner, from_chat_id=chat, message_id=msg_id)
+            self.leads[str(fwd["message_id"])] = chat
+            save("leads.json", self.leads)
+        else:  # владелец ещё не нажал /start: заказ не теряем, он лежит в leads.json
+            self.leads.setdefault("waiting", []).append([chat, msg_id])
+            save("leads.json", self.leads)
+        u["cards"] = u.get("cards", 0) + 1
+        save("users.json", self.users)
+        left = max(FREE_CARDS - u["cards"], 0)
+        return ["Принято! Карточку на узбекском и русском пришлём сюда в течение 24 часов.\n"
+                "Qabul qilindi! O‘zbek va rus tilidagi kartochkani 24 soat ichida shu yerga yuboramiz."
+                + ("" if u.get("paid_until", "") >= datetime.date.today().isoformat() else f"\n\nОсталось бесплатных карточек: {left}.")]
+
+    def from_owner(self, chat, m):
+        """Владелец: запоминаем его чат; ответ на пересланный заказ отправляем клиенту. True — сообщение обработано."""
+        if (m.get("from") or {}).get("username", "").lower() != OWNER:
+            return False
+        if self.users.get("_owner") != chat:
+            self.users["_owner"] = chat
+            save("users.json", self.users)
+        client = self.leads.get(str((m.get("reply_to_message") or {}).get("message_id")))
+        if not client or not m.get("text"):
+            return False
+        send(client, m["text"])
+        send(chat, "Отправлено клиенту.")
+        return True
 
     def paid(self, chat, charge_id):
         """Оплата звёздами: +30 дней от конца текущей подписки. Один платёж учитывается один раз."""
@@ -251,6 +292,8 @@ class Bot:
                 if m.get("chat", {}).get("type") != "private":
                     continue
                 chat, album = m["chat"]["id"], m.get("media_group_id")
+                if self.from_owner(chat, m):
+                    continue
                 if album and albums.get(chat) == album:
                     continue  # альбом = одна карточка по первому фото, а не N списанных бесплатных
                 albums[chat] = album
@@ -258,7 +301,7 @@ class Bot:
                 photo_id = (m["photo"][-1]["file_id"] if m.get("photo")  # последний — самый крупный
                             else doc["file_id"] if doc.get("mime_type", "").startswith("image/") else None)  # фото «файлом»
                 try:
-                    for msg in self.handle(chat, m.get("text") or m.get("caption"), photo_id):
+                    for msg in self.handle(chat, m.get("text") or m.get("caption"), photo_id, m.get("message_id")):
                         send(chat, msg)
                 except Exception as e:  # одно плохое сообщение не должно ронять бота
                     print("handle error:", type(e).__name__, e, file=sys.stderr)
@@ -267,8 +310,8 @@ class Bot:
 # ---------- самопроверка без сети ----------
 def selftest():
     import tempfile
-    global DATA, download_photo, send, invoice
-    DATA = tempfile.mkdtemp()
+    global DATA, download_photo, send, invoice, MANUAL, FREE_CARDS
+    DATA, MANUAL, FREE_CARDS = tempfile.mkdtemp(), False, 5  # самотест не зависит от .env
     sent, invoices = [], []
     invoice = lambda c: invoices.append(c)
     send = lambda c, t: sent.append(t)
@@ -322,7 +365,7 @@ def selftest():
         raise KeyboardInterrupt
     globals()["tg"] = fake_tg
     seen = []
-    def fake_handle(chat, text, pid):
+    def fake_handle(chat, text, pid, mid=None):
         if text == "boom":
             raise ValueError("boom")
         seen.append(pid); return []
@@ -336,6 +379,19 @@ def selftest():
     assert "ch9" in r.users["7"]["charges"] and r.users["7"]["paid_until"] == d30
     assert any(s.startswith("Что-то пошло не так") for s in sent), sent
     assert sent[-1].startswith("Оплата получена"), sent[-1]
+    # ручной режим: заказ уходит владельцу, его ответ — клиенту
+    MANUAL, calls_tg, out_msgs = True, [], []
+    globals()["tg"] = lambda method, **p: (calls_tg.append((method, p)), {"message_id": 500})[1]
+    send = lambda c, t: out_msgs.append((c, t))
+    mb = Bot(None)
+    assert mb.from_owner(42, {"from": {"username": OWNER.upper()}, "text": "/start"}) is False and mb.users["_owner"] == 42
+    reply = mb.handle(9, "", "f9", 77)[0]
+    assert "24 часов" in mb.handle(9, "/start", None)[0]
+    assert "Принято" in reply and calls_tg[-1] == ("forwardMessage", {"chat_id": 42, "from_chat_id": 9, "message_id": 77}), calls_tg
+    assert mb.users["9"]["cards"] == 1 and Bot(None).leads["500"] == 9
+    assert mb.from_owner(42, {"from": {"username": OWNER}, "text": "КАРТОЧКА", "reply_to_message": {"message_id": 500}})
+    assert (9, "КАРТОЧКА") in out_msgs and (42, "Отправлено клиенту.") in out_msgs
+    assert mb.from_owner(5, {"from": {"username": "stranger"}, "text": "x", "reply_to_message": {"message_id": 500}}) is False  # чужой не может писать клиентам
     print("selftest ok")
 
 if __name__ == "__main__":
