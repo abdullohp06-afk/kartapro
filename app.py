@@ -248,12 +248,26 @@ class Bot:
         if self.users.get("_owner") != chat:
             self.users["_owner"] = chat
             save("users.json", self.users)
+        if m.get("text") == "/stats":
+            send(chat, self.stats())
+            return True
         client = self.leads.get(str((m.get("reply_to_message") or {}).get("message_id")))
         if not client or not m.get("text"):
             return False
         send(client, m["text"])
         send(chat, "Отправлено клиенту.")
         return True
+
+    def stats(self):
+        """Отчёт владельцу: сколько людей, заказов, оплат и откуда пришли."""
+        people = {k: v for k, v in self.users.items() if not k.startswith("_") and k != str(self.users.get("_owner"))}
+        today = datetime.date.today().isoformat()
+        src = {}
+        for u in people.values():
+            src[u.get("src", "—")] = src.get(u.get("src", "—"), 0) + 1
+        return (f"KartaPro: клиентов {len(people)}, карточек заказано {sum(u.get('cards', 0) for u in people.values())}, "
+                f"подписок активно {sum(1 for u in people.values() if u.get('paid_until', '') >= today)}, "
+                f"ждут владельца {len(self.leads.get('waiting', []))}.\nОткуда: " + (", ".join(f"{k} {n}" for k, n in sorted(src.items())) or "—"))
 
     def paid(self, chat, charge_id):
         """Оплата звёздами: +30 дней от конца текущей подписки. Один платёж учитывается один раз."""
@@ -392,6 +406,9 @@ def selftest():
     assert mb.from_owner(42, {"from": {"username": OWNER}, "text": "КАРТОЧКА", "reply_to_message": {"message_id": 500}})
     assert (9, "КАРТОЧКА") in out_msgs and (42, "Отправлено клиенту.") in out_msgs
     assert mb.from_owner(5, {"from": {"username": "stranger"}, "text": "x", "reply_to_message": {"message_id": 500}}) is False  # чужой не может писать клиентам
+    st = mb.stats()
+    assert st.startswith("KartaPro: клиентов 3, карточек заказано 7, подписок активно 2") and "tiktok 1" in st, st  # владелец 42 не считается клиентом
+    assert mb.from_owner(42, {"from": {"username": OWNER}, "text": "/stats"}) and out_msgs[-1] == (42, st)
     print("selftest ok")
 
 if __name__ == "__main__":
